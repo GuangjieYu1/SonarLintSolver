@@ -57,3 +57,19 @@ export interface SaveResponse {
   jobId: string;
   savedPath: string;
 }
+
+export interface ModelConfigPayload {
+  baseURL: string;
+  port: string;
+  model: string;
+}
+
+export interface ModelConfigResponse extends ModelConfigPayload {
+  hasApiKey: boolean;
+}
+
+export interface ModelConnectionResponse {
+  ok: boolean;
+  message: string;
+  latencyMs: number;
+}

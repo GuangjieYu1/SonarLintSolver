@@ -23,7 +23,7 @@ describe("App", () => {
     expect(screen.getByRole("tab", { name: /本机路径/ }).getAttribute("aria-selected")).toBe(
       "true"
     );
-    expect(screen.getByPlaceholderText(/sonarlint\.fixed\.java/)).toBeTruthy();
+    expect(screen.getByPlaceholderText(/\*Test\.java/)).toBeTruthy();
   });
 
   it("renders review results after a path-mode submit", async () => {
@@ -32,29 +32,36 @@ describe("App", () => {
       "fetch",
       vi.fn(async () =>
         new Response(
-          JSON.stringify({
-            jobId: "job-1",
-            mode: "path",
-            issues: [
-              {
-                ruleId: "java:S1168",
-                severity: "major",
-                message: "Return an empty collection instead of null.",
-                location: { line: 3, column: null, method: "items", snippet: "return null;" },
-                suggestedFix: "Return an empty collection.",
-                confidence: 0.95
+          [
+            JSON.stringify({ type: "status", message: "正在提取 SonarLint 报告项..." }),
+            JSON.stringify({ type: "chunk", stage: "report-extraction", chunk: "{\"issues\":[]" }),
+            JSON.stringify({
+              type: "done",
+              review: {
+                jobId: "job-1",
+                mode: "path",
+                issues: [
+                  {
+                    ruleId: "coverage:uncovered-line",
+                    severity: "major",
+                    message: "Line 3 is not covered by unit tests.",
+                    location: { line: 3, column: null, method: "items", snippet: "return null;" },
+                    suggestedFix: "Add a unit test that executes items().",
+                    confidence: 0.95
+                  }
+                ],
+                notes: [],
+                appliedFixes: [{ issueIndex: 0, summary: "Added a unit test." }],
+                skippedFixes: [],
+                warnings: [],
+                diff: "--- /dev/null\n+++ SampleTest.java\n+class SampleTest {}",
+                outputFileName: "SampleTest.java",
+                outputPath: "D:\\Projects\\SampleTest.java",
+                downloadUrl: "/api/jobs/job-1/download"
               }
-            ],
-            notes: [],
-            appliedFixes: [{ issueIndex: 0, summary: "Returned an empty collection." }],
-            skippedFixes: [],
-            warnings: [],
-            diff: "--- Sample.java\n+++ Sample.sonarlint.fixed.java\n+return Collections.emptyList();",
-            outputFileName: "Sample.sonarlint.fixed.java",
-            outputPath: "D:\\Projects\\Sample.sonarlint.fixed.java",
-            downloadUrl: "/api/jobs/job-1/download"
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
+            })
+          ].join("\n"),
+          { status: 200, headers: { "Content-Type": "application/x-ndjson" } }
         )
       )
     );
@@ -62,11 +69,12 @@ describe("App", () => {
     render(<App />);
     await user.click(screen.getByRole("tab", { name: /本机路径/ }));
     await user.type(screen.getByLabelText("Java 文件路径"), "D:\\Projects\\Sample.java");
-    await user.type(screen.getByLabelText("截图路径"), "D:\\Projects\\review.png");
+    await user.type(screen.getByLabelText("SonarLint 报告截图或 PDF 路径"), "D:\\Projects\\sonarlint-report.pdf");
     await user.click(screen.getByRole("button", { name: /生成预览/ }));
 
-    await waitFor(() => expect(screen.getByText("修复预览")).toBeTruthy());
-    expect(screen.getAllByText(/Return an empty collection/).length).toBeGreaterThan(0);
-    expect(screen.getByLabelText("diff 预览").textContent).toContain("Collections.emptyList");
+    await waitFor(() => expect(screen.getByText("单元测试预览")).toBeTruthy());
+    expect(screen.getAllByText(/not covered by unit tests/).length).toBeGreaterThan(0);
+    expect(screen.getByLabelText("diff 预览").textContent).toContain("SampleTest");
+    expect(screen.getByLabelText("模型流式输出").textContent).toContain("issues");
   });
 });

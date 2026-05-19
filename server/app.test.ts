@@ -8,26 +8,32 @@ import { createApp } from "./app.js";
 import type { ReviewClient } from "./reviewClient.js";
 
 const sampleIssue: SonarIssue = {
-  ruleId: "java:S1168",
+  ruleId: "coverage:uncovered-line",
   severity: "major",
-  message: "Return an empty collection instead of null.",
+  message: "Line 3 is not covered by unit tests.",
   location: { line: 3, column: null, method: "items", snippet: "return null;" },
-  suggestedFix: "Return Collections.emptyList().",
+  suggestedFix: "Add a unit test that executes items().",
   confidence: 0.97
 };
 
 function createMockClient(): ReviewClient {
   return {
-    extractIssues: vi.fn(async () => ({
-      issues: [sampleIssue],
-      notes: ["visible issue"]
-    })),
-    fixSource: vi.fn(async ({ javaSource }) => ({
-      fixedSource: javaSource.replace("return null;", "return java.util.Collections.emptyList();"),
-      appliedFixes: [{ issueIndex: 0, summary: "Returned an empty collection." }],
-      skippedFixes: [],
-      warnings: []
-    }))
+    extractIssues: vi.fn(async ({ onChunk }) => {
+      onChunk?.('{"issues":[{"ruleId":"coverage:uncovered-line"}]');
+      return {
+        issues: [sampleIssue],
+        notes: ["visible issue"]
+      };
+    }),
+    fixSource: vi.fn(async ({ javaSource, onChunk }) => {
+      onChunk?.('{"fixedSource":"class SampleTest"}');
+      return {
+        fixedSource: "import org.junit.jupiter.api.Test;\n\nclass SampleTest {\n  @Test\n  void coversItems() {\n    new Sample().items();\n  }\n}\n",
+        appliedFixes: [{ issueIndex: 0, summary: "Added a unit test for items()." }],
+        skippedFixes: [],
+        warnings: []
+      };
+    })
   };
 }
 
@@ -54,10 +60,61 @@ describe("app routes", () => {
       .expect(200);
 
     expect(response.body.jobId).toBeTruthy();
-    expect(response.body.outputFileName).toBe("Sample.sonarlint.fixed.java");
+    expect(response.body.outputFileName).toBe("SampleTest.java");
     expect(response.body.appliedFixes).toHaveLength(1);
-    expect(response.body.diff).toContain("Collections.emptyList");
+    expect(response.body.diff).toContain("SampleTest");
     expect(response.body.downloadUrl).toContain("/api/jobs/");
+  });
+
+  it("reviews uploaded Java and PDF files", async () => {
+    const client = createMockClient();
+    const app = createApp({ reviewClient: client });
+
+    await request(app)
+      .post("/api/review/upload")
+      .attach("javaFile", Buffer.from("class Sample { Object items() { return null; } }\n"), {
+        filename: "Sample.java",
+        contentType: "text/x-java-source"
+      })
+      .attach("screenshotFile", samplePdfBuffer(), {
+        filename: "review.pdf",
+        contentType: "application/pdf"
+      })
+      .expect(200);
+
+    expect(client.extractIssues).not.toHaveBeenCalled();
+    expect(client.fixSource).toHaveBeenCalledWith(
+      expect.objectContaining({
+        issues: [
+          expect.objectContaining({
+            ruleId: "java:S125",
+            message: expect.stringContaining("commented-out")
+          })
+        ]
+      })
+    );
+  });
+
+  it("streams uploaded review progress and the final job", async () => {
+    const app = createApp({ reviewClient: createMockClient() });
+
+    const response = await request(app)
+      .post("/api/review/upload/stream")
+      .attach("javaFile", Buffer.from("class Sample { Object items() { return null; } }\n"), {
+        filename: "Sample.java",
+        contentType: "text/x-java-source"
+      })
+      .attach("screenshotFile", Buffer.from([137, 80, 78, 71]), {
+        filename: "review.png",
+        contentType: "image/png"
+      })
+      .expect(200);
+
+    expect(response.headers["content-type"]).toContain("application/x-ndjson");
+    expect(response.text).toContain('"type":"status"');
+    expect(response.text).toContain('"type":"chunk"');
+    expect(response.text).toContain('"type":"done"');
+    expect(response.text).toContain("SampleTest.java");
   });
 
   it("previews path mode without writing, then saves after confirmation", async () => {
@@ -67,7 +124,7 @@ describe("app routes", () => {
 
     const javaPath = path.join(tempRoot, "Sample.java");
     const screenshotPath = path.join(tempRoot, "review.png");
-    const outputPath = path.join(tempRoot, "Sample.sonarlint.fixed.java");
+    const outputPath = path.join(tempRoot, "SampleTest.java");
     await fs.writeFile(javaPath, "class Sample { Object items() { return null; } }\n");
     await fs.writeFile(screenshotPath, Buffer.from([137, 80, 78, 71]));
 
@@ -83,7 +140,7 @@ describe("app routes", () => {
     const save = await request(app).post(`/api/jobs/${preview.body.jobId}/save`).expect(200);
 
     expect(save.body.savedPath).toBe(outputPath);
-    await expect(fs.readFile(outputPath, "utf8")).resolves.toContain("Collections.emptyList");
+    await expect(fs.readFile(outputPath, "utf8")).resolves.toContain("SampleTest");
   });
 
   it("reports missing API key when no review client is configured", async () => {
@@ -119,3 +176,21 @@ describe("app routes", () => {
     expect(response.body.error).toContain("DEEPSEEK_API_KEY");
   });
 });
+
+function samplePdfBuffer(): Buffer {
+  return Buffer.from(
+    [
+      "%PDF-1.4",
+      "1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj",
+      "2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj",
+      "3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F1 4 0 R>>>>/Contents 5 0 R>>endobj",
+      "4 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj",
+      "5 0 obj<</Length 59>>stream",
+      "BT /F1 12 Tf 72 720 Td (java:S125 This block of commented-out lines of code should be removed. line 3) Tj ET",
+      "endstream",
+      "endobj",
+      "trailer<</Root 1 0 R>>",
+      "%%EOF"
+    ].join("\n")
+  );
+}

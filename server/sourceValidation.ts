@@ -8,7 +8,7 @@ export function validateFixedSource(originalSource: string, fixedSource: string)
   const warnings: string[] = [];
 
   if (!fixedSource.trim()) {
-    throw new AppError(502, "The model returned an empty Java file.");
+    throw new AppError(502, "The model returned an empty Java test file.");
   }
 
   if (/```/.test(fixedSource)) {
@@ -18,17 +18,17 @@ export function validateFixedSource(originalSource: string, fixedSource: string)
   const originalPackage = extractPackageName(originalSource);
   const fixedPackage = extractPackageName(fixedSource);
   if (originalPackage && originalPackage !== fixedPackage) {
-    throw new AppError(502, "The model changed the Java package name.");
+    throw new AppError(502, "The generated test file must use the same Java package name.");
   }
 
   const originalPublicType = extractPrimaryTypeName(originalSource);
   if (originalPublicType && !fixedSource.includes(originalPublicType.name)) {
-    throw new AppError(502, `The model removed the primary Java type ${originalPublicType.name}.`);
+    warnings.push(`Generated test file does not directly reference ${originalPublicType.name}.`);
   }
 
   const addedImports = findAddedImports(originalSource, fixedSource);
   if (addedImports.length > 0) {
-    warnings.push(`Fixed source added imports: ${addedImports.join(", ")}`);
+    warnings.push(`Generated test file imports: ${addedImports.join(", ")}`);
   }
 
   return { warnings };
